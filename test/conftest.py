@@ -3,6 +3,16 @@ import os
 import httpx2 as httpx
 import pytest
 
+OPTIONAL_HOME_FIELDS = (
+    "bedrooms",
+    "bathrooms",
+    "sqft_living",
+    "sqft_lot",
+    "floors",
+    "sqft_above",
+    "sqft_basement",
+)
+
 
 @pytest.fixture
 def test_client():
@@ -38,3 +48,15 @@ def sample_home_features():
         "sqft_basement": 300.0,
         "zipcode": "98042"
     }
+
+
+@pytest.fixture
+def payload_without(sample_home_features):
+    """Fixture returning a helper that removes the given keys from sample_home_features."""
+    def _remove(fields):
+        payload = sample_home_features.copy()
+        for field in fields:
+            payload.pop(field, None)
+        return payload
+
+    return _remove
