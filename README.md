@@ -23,7 +23,13 @@ mle-project-challenge-2026
 ├── Dockerfile                  # Docker instructions for deployment
 ├── README.md                   # Project documentation
 └── test
-    └── test_api.py            # Test cases for the API
+    ├── conftest.py            # Shared pytest fixtures
+    ├── unit/
+    │   └── test_api_unit.py   # Unit tests using FastAPI TestClient
+    ├── integration/
+    │   └── test_api_integration.py # Integration tests against running API
+    └── benchmark/
+        └── test_api_benchmark.py   # Benchmark tests using pytest-benchmark
 ```
 
 ## Setup Instructions
@@ -114,6 +120,11 @@ Run integration tests (full environment):
 make test-integration
 ```
 
+Run benchmark tests (performance baseline):
+```bash
+make test-benchmark
+```
+
 Run all tests:
 ```bash
 make test-all
@@ -132,6 +143,12 @@ make test-all
 - Verify end-to-end functionality via HTTP requests
 - Ensure Docker networking and orchestration work correctly
 - More comprehensive but slower execution
+
+**Benchmark Tests** (`test/benchmark/`)
+- Use `pytest-benchmark` against a real running API container
+- Share test inputs (`sample_home_features`) and HTTP client fixtures with integration tests
+- Measure single `POST /predict` latency and throughput (OPS)
+- Save results to `test-results/benchmark.json`
 
 ### Running Tests
 
@@ -159,17 +176,29 @@ This command:
 - Runs tests in `test/integration/` directory
 - Automatically stops and removes containers when complete
 
+#### Benchmark Tests Only
+
+```bash
+make test-benchmark
+```
+
+This command:
+- Builds and starts the API container via Docker Compose and waits until healthy
+- Runs tests in `test/benchmark/` directory with `pytest-benchmark` (`--no-cov --benchmark-only`)
+- Writes JSON benchmark metrics to `test-results/benchmark.json`
+- Automatically stops and removes containers when complete
+
 #### All Tests
 
 ```bash
 make test-all
 ```
 
-Runs both integration and unit tests for comprehensive validation.
+Runs integration, unit, and benchmark tests for comprehensive validation.
 
-### Viewing Coverage Reports
+### Viewing Reports
 
-After running tests, coverage reports are generated in the `test-results/` directory:
+After running unit tests, coverage reports are generated in the `test-results/` directory:
 
 **HTML Coverage Report:**
 ```bash
@@ -177,7 +206,10 @@ open test-results/coverage/index.html
 ```
 
 **Terminal Coverage Summary:**
-Coverage is automatically displayed in the terminal after test execution.
+Coverage is automatically displayed in the terminal after unit test execution.
+
+**Benchmark JSON Report:**
+After running benchmark tests, metrics are saved to `test-results/benchmark.json` and printed in a summary table in the terminal.
 
 ### Running Specific Tests
 

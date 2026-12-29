@@ -12,16 +12,17 @@ def test_client():
     return TestClient(app)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def api_base_url():
-    """Fixture providing API base URL for integration tests."""
+    """Fixture providing API base URL for integration and benchmark tests."""
     return os.getenv("API_BASE_URL", "http://localhost:8000")
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def http_client(api_base_url):
-    """Fixture for integration tests using httpx."""
-    return httpx.Client(base_url=api_base_url, timeout=10.0)
+    """Fixture for integration and benchmark tests using httpx2."""
+    with httpx.Client(base_url=api_base_url, timeout=10.0) as client:
+        yield client
 
 
 @pytest.fixture
