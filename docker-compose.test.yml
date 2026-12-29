@@ -30,7 +30,7 @@ services:
       - ./test-results:/app/test-results
       - ./test:/app/test:ro
       - ./src:/app/src:ro
-    command: pytest test/integration -v
+    command: pytest test/integration -v --no-cov
     networks:
       - test-network
 

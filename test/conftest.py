@@ -1,12 +1,13 @@
-import pytest
-from fastapi.testclient import TestClient
-import httpx
 import os
+
+import httpx2 as httpx
+import pytest
 
 
 @pytest.fixture
 def test_client():
     """Fixture for unit tests using FastAPI TestClient."""
+    from fastapi.testclient import TestClient
     from src.main import app
     return TestClient(app)
 
