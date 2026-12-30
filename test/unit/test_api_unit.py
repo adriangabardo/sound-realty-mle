@@ -119,6 +119,7 @@ def test_predict_endpoint_unexpected_error_returns_500(
     test_client, sample_home_features, monkeypatch
 ):
     """Verify unexpected inference errors return HTTP 500 without leaking tracebacks."""
+
     def _boom(_payload):
         raise RuntimeError("corrupt model")
 

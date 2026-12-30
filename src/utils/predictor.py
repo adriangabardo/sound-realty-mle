@@ -1,7 +1,7 @@
 """In-memory home price predictor with startup-loaded artifacts and LRU caching."""
 
-from functools import lru_cache
 import logging
+from functools import lru_cache
 from typing import Any
 
 import pandas as pd

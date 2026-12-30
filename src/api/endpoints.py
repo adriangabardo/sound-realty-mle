@@ -1,7 +1,6 @@
 """API route handlers and request/response schemas."""
 
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -15,13 +14,17 @@ router = APIRouter()
 class HomeFeatures(BaseModel):
     """Input payload for property valuation. Only ``zipcode`` is required."""
 
-    bedrooms: Optional[int] = Field(default=None, ge=0, description="Number of bedrooms")
-    bathrooms: Optional[float] = Field(default=None, ge=0, description="Number of bathrooms")
-    sqft_living: Optional[float] = Field(default=None, gt=0, description="Interior living area (sq ft)")
-    sqft_lot: Optional[float] = Field(default=None, gt=0, description="Lot area (sq ft)")
-    floors: Optional[float] = Field(default=None, ge=0, description="Number of floors")
-    sqft_above: Optional[float] = Field(default=None, ge=0, description="Above-ground living area (sq ft)")
-    sqft_basement: Optional[float] = Field(default=None, ge=0, description="Basement area (sq ft)")
+    bedrooms: int | None = Field(default=None, ge=0, description="Number of bedrooms")
+    bathrooms: float | None = Field(default=None, ge=0, description="Number of bathrooms")
+    sqft_living: float | None = Field(
+        default=None, gt=0, description="Interior living area (sq ft)"
+    )
+    sqft_lot: float | None = Field(default=None, gt=0, description="Lot area (sq ft)")
+    floors: float | None = Field(default=None, ge=0, description="Number of floors")
+    sqft_above: float | None = Field(
+        default=None, ge=0, description="Above-ground living area (sq ft)"
+    )
+    sqft_basement: float | None = Field(default=None, ge=0, description="Basement area (sq ft)")
     zipcode: str = Field(..., pattern=r"^\d{5}$", description="5-digit US zipcode")
 
 

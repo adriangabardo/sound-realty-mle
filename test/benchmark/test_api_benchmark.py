@@ -24,6 +24,7 @@ def _run_concurrent_predict_benchmark(benchmark, api_base_url, payload, concurre
         httpx.Client(base_url=api_base_url, timeout=30.0, limits=limits) as client,
         ThreadPoolExecutor(max_workers=concurrency) as executor,
     ):
+
         def send_one(_):
             response = client.post("/predict", json=payload)
             assert response.status_code == 200
@@ -38,6 +39,7 @@ def _run_concurrent_predict_benchmark(benchmark, api_base_url, payload, concurre
 @pytest.mark.benchmark
 def test_predict_single_request_benchmark(benchmark, http_client, sample_home_features):
     """Benchmark sequential single-request ``POST /predict`` latency on a full payload."""
+
     def call_predict():
         response = http_client.post("/predict", json=sample_home_features)
         assert response.status_code == 200
@@ -66,9 +68,7 @@ def test_predict_concurrent_requests_benchmark(benchmark, api_base_url, sample_h
 
 
 @pytest.mark.benchmark
-def test_predict_partial_concurrent_requests_benchmark(
-    benchmark, api_base_url, payload_without
-):
+def test_predict_partial_concurrent_requests_benchmark(benchmark, api_base_url, payload_without):
     """Benchmark a batch of 10 concurrent ``POST /predict`` requests with KNN imputation."""
     payload = payload_without(["bathrooms", "sqft_lot"])
     _run_concurrent_predict_benchmark(benchmark, api_base_url, payload)

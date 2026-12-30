@@ -15,14 +15,14 @@ OPTIONAL_HOME_FIELDS = (
     "sqft_above",
     "sqft_basement",
 )
-"""Tuple of all optional numeric home feature names accepted by ``/predict`` (excludes required ``zipcode``)."""
+"""Optional numeric home feature names accepted by ``/predict`` (excludes ``zipcode``)."""
 
 MISSING_FIELD_COMBINATIONS = [
     combo
     for r in range(1, len(OPTIONAL_HOME_FIELDS) + 1)
     for combo in itertools.combinations(OPTIONAL_HOME_FIELDS, r)
 ]
-"""All 127 non-empty combinations (sizes 1..7) of ``OPTIONAL_HOME_FIELDS`` used to parametrize ``partial_payload``."""
+"""All 127 non-empty combinations (sizes 1..7) of ``OPTIONAL_HOME_FIELDS``."""
 
 
 @pytest.fixture
@@ -36,7 +36,9 @@ def test_client():
         TestClient: Configured FastAPI test client bound to ``src.main.app``.
     """
     from fastapi.testclient import TestClient
+
     from src.main import app
+
     with TestClient(app) as client:
         yield client
 
@@ -89,7 +91,7 @@ def sample_home_features():
         "floors": 1.0,
         "sqft_above": 1200.0,
         "sqft_basement": 300.0,
-        "zipcode": "98042"
+        "zipcode": "98042",
     }
 
 
@@ -104,6 +106,7 @@ def payload_without(sample_home_features):
         Callable[[Iterable[str]], dict]: Function accepting field names to drop
             from a fresh copy of the baseline payload.
     """
+
     def _remove(fields):
         payload = sample_home_features.copy()
         for field in fields:

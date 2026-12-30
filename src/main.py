@@ -1,8 +1,8 @@
 """FastAPI application entry point for the Sound Realty home price API."""
 
-from contextlib import asynccontextmanager
 import logging
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,7 +42,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Sound Realty Home Price API",
-    description="REST API for estimating Seattle-area property values with KNN missing-data imputation.",
+    description=(
+        "REST API for estimating Seattle-area property values with KNN missing-data imputation."
+    ),
     version="1.1.0",
     lifespan=lifespan,
 )
@@ -77,4 +79,5 @@ app.include_router(api_router)
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=8000)
