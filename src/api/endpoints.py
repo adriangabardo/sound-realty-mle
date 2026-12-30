@@ -1,68 +1,80 @@
+"""API route handlers and request/response schemas."""
+
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
-import json
-import pickle
 import pandas as pd
+from pydantic import BaseModel, Field
 
+from utils.config import DEMOGRAPHICS_PATH, MODEL_FEATURES_PATH, MODEL_PATH
 from utils.imputation import HOME_FEATURE_COLUMNS
+from utils.loader import get_demographics, load_features, load_model
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
 class HomeFeatures(BaseModel):
-    bedrooms: Optional[int] = None
-    bathrooms: Optional[float] = None
-    sqft_living: Optional[float] = None
-    sqft_lot: Optional[float] = None
-    floors: Optional[float] = None
-    sqft_above: Optional[float] = None
-    sqft_basement: Optional[float] = None
-    zipcode: str
+    """Input payload for property valuation. Only ``zipcode`` is required."""
+
+    bedrooms: Optional[int] = Field(default=None, ge=0, description="Number of bedrooms")
+    bathrooms: Optional[float] = Field(default=None, ge=0, description="Number of bathrooms")
+    sqft_living: Optional[float] = Field(default=None, gt=0, description="Interior living area (sq ft)")
+    sqft_lot: Optional[float] = Field(default=None, gt=0, description="Lot area (sq ft)")
+    floors: Optional[float] = Field(default=None, ge=0, description="Number of floors")
+    sqft_above: Optional[float] = Field(default=None, ge=0, description="Above-ground living area (sq ft)")
+    sqft_basement: Optional[float] = Field(default=None, ge=0, description="Basement area (sq ft)")
+    zipcode: str = Field(..., pattern=r"^\d{5}$", description="5-digit US zipcode")
 
 
-@router.get("/health")
-async def health_check():
-    """
-    Health check endpoint for container orchestration.
-    Returns 200 if API is ready to accept requests.
-    """
-    return {"status": "healthy"}
+class HealthResponse(BaseModel):
+    """Response payload for container health checks."""
+
+    status: str
 
 
-@router.post("/predict")
-async def predict(home_features: HomeFeatures, request: Request):
-    # Load the model and features
-    with open("model/model.pkl", "rb") as model_file:
-        model = pickle.load(model_file)
+class PredictionResponse(BaseModel):
+    """Response payload containing the estimated property value."""
 
-    with open("model/model_features.json") as features_file:
-        model_features = json.load(features_file)
+    predicted_price: float
 
+
+@router.get("/health", response_model=HealthResponse)
+async def health_check() -> HealthResponse:
+    """Health check endpoint for container orchestration."""
+    return HealthResponse(status="healthy")
+
+
+@router.post("/predict", response_model=PredictionResponse)
+async def predict(home_features: HomeFeatures, request: Request) -> PredictionResponse:
+    """Estimate property price from home features and zipcode demographics."""
     payload = home_features.model_dump()
 
-    # Fast path: only run scaled KNN imputation when a feature is missing
-    if any(payload.get(col) is None for col in HOME_FEATURE_COLUMNS):
-        imputed = request.app.state.imputer.impute(payload)
-        payload.update(imputed)
+    demographic_info = get_demographics(home_features.zipcode, DEMOGRAPHICS_PATH)
+    if not demographic_info:
+        logger.warning("Prediction requested for unknown zipcode: %s", home_features.zipcode)
+        raise HTTPException(
+            status_code=404,
+            detail=f"Demographics not found for zipcode '{home_features.zipcode}'",
+        )
 
-    input_data = pd.DataFrame([payload])
+    missing_fields = [col for col in HOME_FEATURE_COLUMNS if payload.get(col) is None]
+    if missing_fields:
+        logger.debug("Imputing missing fields %s for zipcode %s", missing_fields, home_features.zipcode)
+        payload.update(request.app.state.imputer.impute(payload))
 
-    # Load demographic data
-    demographics = pd.read_csv("data/zipcode_demographics.csv", dtype={"zipcode": str})
-    demographic_info = demographics[
-        demographics["zipcode"] == home_features.zipcode
-    ].drop(columns="zipcode").reset_index(drop=True)
+    try:
+        model = load_model(MODEL_PATH)
+        model_features = load_features(MODEL_FEATURES_PATH)
 
-    # Combine input data with demographic data
-    input_data = pd.concat([input_data, demographic_info], axis=1)
-    print(input_data)
+        combined_features = {**payload, **demographic_info}
+        input_data = pd.DataFrame([combined_features])[model_features]
+        prediction = model.predict(input_data)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Prediction failed for zipcode %s", home_features.zipcode)
+        raise HTTPException(status_code=500, detail="Prediction failed") from exc
 
-    # Ensure the input data has the correct features
-    input_data = input_data[model_features]
-
-    # Make prediction
-    prediction = model.predict(input_data)
-
-    return {"predicted_price": prediction[0]}
+    return PredictionResponse(predicted_price=float(prediction[0]))

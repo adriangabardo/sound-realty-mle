@@ -1,10 +1,15 @@
 from collections.abc import Sequence
+import logging
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from sklearn.impute import KNNImputer
 from sklearn.preprocessing import RobustScaler
+
+from utils.config import HOUSING_DATA_PATH
+
+logger = logging.getLogger(__name__)
 
 HOME_FEATURE_COLUMNS = [
     "bedrooms",
@@ -22,7 +27,7 @@ class HomeFeatureImputer:
 
     def __init__(
         self,
-        data_path: str | Path = "data/kc_house_data.csv",
+        data_path: str | Path = HOUSING_DATA_PATH,
         columns: Sequence[str] = HOME_FEATURE_COLUMNS,
         n_neighbors: int = 5,
     ) -> None:
@@ -35,6 +40,11 @@ class HomeFeatureImputer:
 
         self.imputer = KNNImputer(n_neighbors=n_neighbors, weights="distance")
         self.imputer.fit(scaled_reference)
+        logger.info(
+            "Fitted HomeFeatureImputer on %d rows (%d features)",
+            len(reference_values),
+            len(self.columns),
+        )
 
     def impute(self, feature_values: dict[str, float | int | None]) -> dict[str, float]:
         """Fill missing feature values using scaled KNN imputation.

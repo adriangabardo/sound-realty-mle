@@ -7,30 +7,40 @@ This project implements a RESTful API using FastAPI to deploy a machine learning
 ```
 mle-project-challenge-2026
 ├── src
-│   ├── main.py                # Entry point for the FastAPI application
+│   ├── main.py                # Entry point, lifespan startup, and request-timing middleware
 │   ├── api
-│   │   └── endpoints.py       # API endpoints for predictions
+│   │   ├── __init__.py
+│   │   └── endpoints.py       # API endpoints, Pydantic validation, and error handling
 │   ├── model
 │   │   ├── model.pkl          # Serialized machine learning model
 │   │   └── model_features.json # Features required for predictions
 │   ├── data
-│   │   ├── kc_house_data.csv  # Training data for the model
-│   │   ├── zipcode_demographics.csv # Demographic data for predictions
+│   │   ├── kc_house_data.csv  # Historical home sales data (also used to fit imputer)
+│   │   ├── zipcode_demographics.csv # Demographic data joined by zipcode
 │   │   └── future_unseen_examples.csv # Examples for testing the API
 │   └── utils
+│       ├── __init__.py
+│       ├── config.py          # Environment-configurable paths and log level
 │       ├── imputation.py      # Scaled KNN imputer for partial payloads
-│       └── loader.py          # Utility functions for loading the model
-├── requirements.txt            # Project dependencies
-├── Dockerfile                  # Docker instructions for deployment
-├── README.md                   # Project documentation
+│       └── loader.py          # Utility functions for loading model and demographics
+├── pyproject.toml             # Ruff lint configuration
+├── requirements.txt           # Pinned runtime dependencies
+├── requirements-test.txt      # Test and benchmark dependencies
+├── Dockerfile                 # Production Docker instructions (non-root appuser)
+├── Dockerfile.test            # Docker instructions for test runner
+├── docker-compose.test.yml    # Orchestrates API + test containers on internal network
+├── .dockerignore              # Excludes git/caches/notebooks/docs from Docker context
+├── Makefile                   # Test and cleanup targets
+├── README.md                  # Project documentation
 └── test
-    ├── conftest.py            # Shared pytest fixtures
+    ├── conftest.py            # Shared pytest fixtures (payload_without, partial_payload, http_client)
     ├── unit/
-    │   └── test_api_unit.py   # Unit tests using FastAPI TestClient
+    │   ├── test_api_unit.py   # Unit tests using FastAPI TestClient
+    │   └── test_utils.py      # Unit tests for HomeFeatureImputer and loader utilities
     ├── integration/
-    │   └── test_api_integration.py # Integration tests against running API
+    │   └── test_api_integration.py # Integration tests (including 127 missing-field combinations)
     └── benchmark/
-        └── test_api_benchmark.py   # Benchmark tests using pytest-benchmark
+        └── test_api_benchmark.py   # Single & concurrent benchmark tests using pytest-benchmark
 ```
 
 ## Setup Instructions
@@ -128,6 +138,19 @@ How imputation works (`src/utils/imputation.py`):
 - **Fast path for complete payloads:** When all 7 numeric features are provided, imputation is skipped entirely.
 - **Imputing missing fields:** Partial rows are scaled, imputed from the 5 nearest neighbors weighted by inverse distance, and inverse-transformed back to original units. Provided non-missing values are preserved verbatim to avoid floating-point round-trip drift, then joined with `zipcode_demographics.csv` and passed to `model.predict()`.
 
+## Code Quality Improvements
+
+- **Centralized config (`src/utils/config.py`):** Paths and logging are configurable via environment variables (`MODEL_PATH`, `MODEL_FEATURES_PATH`, `DEMOGRAPHICS_PATH`, `HOUSING_DATA_PATH`, `LOG_LEVEL`).
+- **Input/output validation (`src/api/endpoints.py`):**
+  - Numeric bounds enforced via Pydantic `Field(...)` (`ge=0` for `bedrooms`, `bathrooms`, `floors`, `sqft_above`, `sqft_basement`; `gt=0` for `sqft_living`, `sqft_lot`; `^\d{5}$` pattern for `zipcode`).
+  - Typed `HealthResponse` and `PredictionResponse` response models.
+- **Error handling:** Unknown `zipcode` values return HTTP `404` instead of crashing; unexpected inference/IO errors log server-side and return HTTP `500` without leaking tracebacks.
+- **Logging & monitoring (`src/main.py`):** Structured Python `logging` replaced `print()` calls, and HTTP middleware logs request status/duration while setting an `X-Process-Time` response header.
+- **Container & dependency hygiene:**
+  - Pinned runtime package versions in `requirements.txt` (including `scikit-learn==1.7.2` for `model.pkl` compatibility).
+  - Updated `Dockerfile` to run as non-root `appuser` and removed `uvicorn --reload` (which eliminated a `~44 ms` `StatReload` per-request overhead floor, dropping single-request median latency from `~58 ms` to `~7.6 ms`).
+  - Added `.dockerignore` and Ruff configuration in `pyproject.toml`.
+
 ## Testing
 
 This project uses Docker-based testing to ensure environment consistency between testing and production. All tests run inside Docker containers, eliminating "works on my machine" issues.
@@ -157,21 +180,18 @@ make test-all
 ### Test Types
 
 **Unit Tests** (`test/unit/`)
-- Use FastAPI TestClient for in-process testing
-- No external dependencies or containers required
-- Fast execution (typically under 30 seconds)
-- Ideal for rapid development iteration
+- Use FastAPI `TestClient` (with `lifespan` enabled) for in-process testing
+- Cover endpoints, validation bounds, error handling (`404`/`422`/`500`), `HomeFeatureImputer`, and `loader` utilities
+- Fast execution with coverage reporting (`test-results/coverage/`)
 
 **Integration Tests** (`test/integration/`)
-- Test against a real running API container
-- Verify end-to-end functionality via HTTP requests
-- Ensure Docker networking and orchestration work correctly
-- More comprehensive but slower execution
+- Test against a real running API container over an isolated Docker bridge network (`expose: 8000`)
+- Share `sample_home_features`, `payload_without`, and `http_client` fixtures with benchmarks
+- Exercise all 127 non-empty combinations of missing optional properties via `partial_payload`
 
 **Benchmark Tests** (`test/benchmark/`)
-- Use `pytest-benchmark` against a real running API container
-- Share test inputs (`sample_home_features`) and HTTP client fixtures with integration tests
-- Measure single `POST /predict` latency and throughput (OPS)
+- Use `pytest-benchmark` against the running API container (`--benchmark-group-by=func` for independent per-test tables)
+- Measure single-request and 10-concurrent-request latency/throughput (OPS) for both full and partial payloads
 - Save results to `test-results/benchmark.json`
 
 ### Running Tests
@@ -278,12 +298,11 @@ Solution: This usually indicates environment differences. Check:
 - Data files exist in `data/` directory
 - All dependencies are listed in `requirements.txt`
 
-**Issue: "Port 8000 already in use"**
+**Issue: "Port 8000 already in use" when running `housing-api`**
 
-Solution: Stop any running containers or services using port 8000.
+Solution: Integration and benchmark tests use `expose: 8000` on an internal Compose network and do not bind host port `8000`. If `docker run -p 8000:8000 ...` fails, stop any existing `housing-api` container:
 ```bash
-docker-compose -f docker-compose.test.yml down
-docker stop housing-api  # If the main API is running
+docker stop housing-api && docker rm housing-api
 ```
 
 **Issue: Test results not appearing in `test-results/` directory**
@@ -328,7 +347,7 @@ For rapid development iteration:
 3. Fix any issues and repeat
 4. Before committing, run full suite: `make test-all`
 
-The Docker setup mounts source code as volumes, so you don't need to rebuild containers for every change during integration testing.
+`docker-compose.test.yml` mounts `test/` read-only into the test container and rebuilds the `api` image when `src/` changes.
 
 ## Feedback
 
