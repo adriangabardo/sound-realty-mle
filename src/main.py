@@ -8,8 +8,10 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.endpoints import router as api_router
-from utils.config import LOG_LEVEL
+from utils.config import DEMOGRAPHICS_PATH, LOG_LEVEL, MODEL_FEATURES_PATH, MODEL_PATH
 from utils.imputation import HomeFeatureImputer
+from utils.loader import load_demographics, load_features, load_model
+from utils.predictor import HomePricePredictor
 
 logging.basicConfig(
     level=LOG_LEVEL,
@@ -21,8 +23,19 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize startup resources and clean up on shutdown."""
-    logger.info("Initializing HomeFeatureImputer at startup")
-    app.state.imputer = HomeFeatureImputer()
+    logger.info("Loading model, features, demographics, and imputer at startup")
+    imputer = HomeFeatureImputer()
+    model = load_model(MODEL_PATH)
+    model_features = load_features(MODEL_FEATURES_PATH)
+    demographics = load_demographics(DEMOGRAPHICS_PATH)
+
+    app.state.imputer = imputer
+    app.state.predictor = HomePricePredictor(
+        model=model,
+        model_features=model_features,
+        demographics=demographics,
+        imputer=imputer,
+    )
     yield
     logger.info("Shutting down API")
 

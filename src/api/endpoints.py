@@ -4,12 +4,9 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-import pandas as pd
 from pydantic import BaseModel, Field
 
-from utils.config import DEMOGRAPHICS_PATH, MODEL_FEATURES_PATH, MODEL_PATH
-from utils.imputation import HOME_FEATURE_COLUMNS
-from utils.loader import get_demographics, load_features, load_model
+from utils.predictor import UnknownZipcodeError
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -47,34 +44,18 @@ async def health_check() -> HealthResponse:
 
 
 @router.post("/predict", response_model=PredictionResponse)
-async def predict(home_features: HomeFeatures, request: Request) -> PredictionResponse:
+def predict(home_features: HomeFeatures, request: Request) -> PredictionResponse:
     """Estimate property price from home features and zipcode demographics."""
-    payload = home_features.model_dump()
-
-    demographic_info = get_demographics(home_features.zipcode, DEMOGRAPHICS_PATH)
-    if not demographic_info:
+    try:
+        price = request.app.state.predictor.predict(home_features.model_dump())
+    except UnknownZipcodeError as exc:
         logger.warning("Prediction requested for unknown zipcode: %s", home_features.zipcode)
         raise HTTPException(
             status_code=404,
             detail=f"Demographics not found for zipcode '{home_features.zipcode}'",
-        )
-
-    missing_fields = [col for col in HOME_FEATURE_COLUMNS if payload.get(col) is None]
-    if missing_fields:
-        logger.debug("Imputing missing fields %s for zipcode %s", missing_fields, home_features.zipcode)
-        payload.update(request.app.state.imputer.impute(payload))
-
-    try:
-        model = load_model(MODEL_PATH)
-        model_features = load_features(MODEL_FEATURES_PATH)
-
-        combined_features = {**payload, **demographic_info}
-        input_data = pd.DataFrame([combined_features])[model_features]
-        prediction = model.predict(input_data)
-    except HTTPException:
-        raise
+        ) from exc
     except Exception as exc:
         logger.exception("Prediction failed for zipcode %s", home_features.zipcode)
         raise HTTPException(status_code=500, detail="Prediction failed") from exc
 
-    return PredictionResponse(predicted_price=float(prediction[0]))
+    return PredictionResponse(predicted_price=price)

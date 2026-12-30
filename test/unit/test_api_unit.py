@@ -119,10 +119,10 @@ def test_predict_endpoint_unexpected_error_returns_500(
     test_client, sample_home_features, monkeypatch
 ):
     """Verify unexpected inference errors return HTTP 500 without leaking tracebacks."""
-    def _boom(_path):
+    def _boom(_payload):
         raise RuntimeError("corrupt model")
 
-    monkeypatch.setattr("api.endpoints.load_model", _boom)
+    monkeypatch.setattr(test_client.app.state.predictor, "predict", _boom)
     response = test_client.post("/predict", json=sample_home_features)
     assert response.status_code == 500
     assert response.json()["detail"] == "Prediction failed"

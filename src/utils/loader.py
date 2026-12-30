@@ -20,6 +20,12 @@ def load_features(features_path: str | Path) -> list[str]:
         return json.load(features_file)
 
 
+def load_demographics(demographics_path: str | Path) -> dict[str, dict[str, Any]]:
+    """Load all zipcode demographic records into an O(1) lookup dictionary."""
+    demographics = pd.read_csv(demographics_path, dtype={"zipcode": str})
+    return demographics.set_index("zipcode").to_dict(orient="index")
+
+
 def get_demographics(zipcode: str, demographics_path: str | Path) -> dict[str, Any]:
     """Look up demographic features for a given 5-digit zipcode.
 

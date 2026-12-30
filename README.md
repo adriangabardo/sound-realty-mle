@@ -22,7 +22,8 @@ mle-project-challenge-2026
 │       ├── __init__.py
 │       ├── config.py          # Environment-configurable paths and log level
 │       ├── imputation.py      # Scaled KNN imputer for partial payloads
-│       └── loader.py          # Utility functions for loading model and demographics
+│       ├── loader.py          # Utility functions for loading model and demographics
+│       └── predictor.py       # In-memory predictor with startup artifacts and LRU cache
 ├── pyproject.toml             # Ruff lint configuration
 ├── requirements.txt           # Pinned runtime dependencies
 ├── requirements-test.txt      # Test and benchmark dependencies
@@ -150,6 +151,37 @@ How imputation works (`src/utils/imputation.py`):
   - Pinned runtime package versions in `requirements.txt` (including `scikit-learn==1.7.2` for `model.pkl` compatibility).
   - Updated `Dockerfile` to run as non-root `appuser` and removed `uvicorn --reload` (which eliminated a `~44 ms` `StatReload` per-request overhead floor, dropping single-request median latency from `~58 ms` to `~7.6 ms`).
   - Added `.dockerignore` and Ruff configuration in `pyproject.toml`.
+
+## Performance Optimization
+
+Performance work was guided by `cProfile` profiling (200 `predict()` calls: 100 full + 100 partial) and `pytest-benchmark` runs (`make test-benchmark`).
+
+### Optimizations Implemented
+1. **Removed `uvicorn --reload` (`Dockerfile`):** Eliminated `StatReload` file-watching/supervision overhead, removing a `~44 ms` per-request floor.
+2. **Startup artifact preloading (`src/main.py`, `src/utils/loader.py`):** Loaded `model.pkl`, `model_features.json`, `HomeFeatureImputer`, and `zipcode_demographics.csv` (as an O(1) `dict[str, dict]` via `load_demographics()`) once during FastAPI `lifespan` instead of reading from disk on every request.
+3. **Threadpool concurrency (`src/api/endpoints.py`):** Switched `predict` from `async def` to synchronous `def` so FastAPI dispatches requests to its AnyIO worker threadpool rather than serializing CPU/NumPy work on the event loop.
+4. **In-memory LRU cache (`src/utils/predictor.py`):** Added `HomePricePredictor` with a per-app `lru_cache(maxsize=1024)` keyed on the normalized 8-field request tuple, skipping demographics lookup, KNN imputation, DataFrame creation, and `model.predict()` on repeat queries.
+5. **Imputation fast path (`src/utils/predictor.py`):** Skips `HomeFeatureImputer` completely when all 7 optional home features are present.
+
+### Observed Speedups
+
+**End-to-end HTTP benchmarks (`make test-benchmark`, median latency & OPS):**
+
+| Benchmark | Initial Baseline | After `--reload` Removed | After Preloading + Threadpool + LRU Cache | Speedup (Order of Magnitude) |
+|---|---:|---:|---:|---:|
+| Single — **full** | `58.23 ms` (`17.2` OPS) | `7.61 ms` (`129.4` OPS) | **`0.85 ms`** (`1,158` OPS) | **68.2×** (`1.83` OOM) |
+| Single — **partial** | `60.57 ms` *(first partial baseline)* | `7.94 ms` (`123.4` OPS) | **`0.81 ms`** (`1,221` OPS) | **74.9×** (`1.87` OOM) |
+| Concurrent 10 — **full** | `152.89 ms` (`6.5` OPS) | `69.87 ms` (`14.1` OPS) | **`6.66 ms`** (`150.5` OPS) | **22.9×** (`1.36` OOM) |
+| Concurrent 10 — **partial** | `162.10 ms` *(first partial baseline)* | `75.97 ms` (`13.2` OPS) | **`6.52 ms`** (`153.7` OPS) | **24.8×** (`1.39` OOM) |
+
+**Server-side `cProfile` (200 `predict()` calls):**
+- **Pre-optimization:** `1.478s` (`3,905,701` function calls)
+- **Post-optimization (unique cache misses — preloading only):** `0.914s` (`1,505,524` function calls, **1.62×** faster)
+- **Post-optimization (repeat queries — LRU cache hits):** `< 0.001s` (`2,601` function calls, **99.93%** fewer calls)
+
+### Potential Future Optimizations & Trade-offs
+- **Eliminate per-request `pd.DataFrame` construction:** Assembling a `1 × 33` `numpy.ndarray` from pre-indexed demographic arrays instead of `pd.DataFrame([combined_features])[model_features]` would save ~`0.5–0.8 ms` per uncached request. *Trade-off:* `model.pkl` was fit on a `DataFrame` in `create_model.py`, so passing a raw array triggers scikit-learn's `feature_names_in_` warning unless suppressed around `predict()`.
+- **Multi-worker `uvicorn` (`--workers N`):** Running multiple worker processes bypasses Python's GIL for true multi-core parallelism on uncached CPU-bound requests. *Trade-offs:* multiplies memory usage by `N` (each worker loads its own model, demographics, and imputer), isolates the in-memory `lru_cache` per worker (requiring `N` warm-up hits or an external store like Redis), and is often unnecessary when scaling horizontally with 1 worker per container replica.
 
 ## Testing
 
