@@ -1,3 +1,5 @@
+"""HTTP performance benchmark suite for single and concurrent ``/predict`` requests."""
+
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx2 as httpx
@@ -5,6 +7,14 @@ import pytest
 
 
 def _run_concurrent_predict_benchmark(benchmark, api_base_url, payload, concurrency=10):
+    """Execute a pedantic benchmark sending ``concurrency`` parallel ``POST /predict`` calls.
+
+    Args:
+        benchmark: ``pytest-benchmark`` fixture instance.
+        api_base_url: Base URL of the running API service.
+        payload: JSON body sent on every concurrent request.
+        concurrency: Number of simultaneous worker threads and pooled connections.
+    """
     limits = httpx.Limits(
         max_connections=concurrency,
         max_keepalive_connections=concurrency,
@@ -27,7 +37,7 @@ def _run_concurrent_predict_benchmark(benchmark, api_base_url, payload, concurre
 
 @pytest.mark.benchmark
 def test_predict_single_request_benchmark(benchmark, http_client, sample_home_features):
-    """Benchmark single POST /predict latency with the shared sample payload."""
+    """Benchmark sequential single-request ``POST /predict`` latency on a full payload."""
     def call_predict():
         response = http_client.post("/predict", json=sample_home_features)
         assert response.status_code == 200
@@ -38,7 +48,7 @@ def test_predict_single_request_benchmark(benchmark, http_client, sample_home_fe
 
 @pytest.mark.benchmark
 def test_predict_partial_single_request_benchmark(benchmark, http_client, payload_without):
-    """Benchmark single POST /predict latency with a partial payload."""
+    """Benchmark sequential single-request ``POST /predict`` latency with KNN imputation."""
     payload = payload_without(["bathrooms", "sqft_lot"])
 
     def call_predict():
@@ -51,7 +61,7 @@ def test_predict_partial_single_request_benchmark(benchmark, http_client, payloa
 
 @pytest.mark.benchmark
 def test_predict_concurrent_requests_benchmark(benchmark, api_base_url, sample_home_features):
-    """Benchmark 10 concurrent POST /predict requests with the shared sample payload."""
+    """Benchmark a batch of 10 concurrent ``POST /predict`` requests on a full payload."""
     _run_concurrent_predict_benchmark(benchmark, api_base_url, sample_home_features)
 
 
@@ -59,6 +69,6 @@ def test_predict_concurrent_requests_benchmark(benchmark, api_base_url, sample_h
 def test_predict_partial_concurrent_requests_benchmark(
     benchmark, api_base_url, payload_without
 ):
-    """Benchmark 10 concurrent POST /predict requests with a partial payload."""
+    """Benchmark a batch of 10 concurrent ``POST /predict`` requests with KNN imputation."""
     payload = payload_without(["bathrooms", "sqft_lot"])
     _run_concurrent_predict_benchmark(benchmark, api_base_url, payload)
