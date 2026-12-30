@@ -1,20 +1,24 @@
-from fastapi import APIRouter, HTTPException
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 import json
 import pickle
 import pandas as pd
 
+from utils.imputation import HOME_FEATURE_COLUMNS
+
 router = APIRouter()
 
 
 class HomeFeatures(BaseModel):
-    bedrooms: int
-    bathrooms: float
-    sqft_living: float
-    sqft_lot: float
-    floors: float
-    sqft_above: float
-    sqft_basement: float
+    bedrooms: Optional[int] = None
+    bathrooms: Optional[float] = None
+    sqft_living: Optional[float] = None
+    sqft_lot: Optional[float] = None
+    floors: Optional[float] = None
+    sqft_above: Optional[float] = None
+    sqft_basement: Optional[float] = None
     zipcode: str
 
 
@@ -28,15 +32,22 @@ async def health_check():
 
 
 @router.post("/predict")
-async def predict(home_features: HomeFeatures):
+async def predict(home_features: HomeFeatures, request: Request):
     # Load the model and features
     with open("model/model.pkl", "rb") as model_file:
         model = pickle.load(model_file)
 
     with open("model/model_features.json") as features_file:
         model_features = json.load(features_file)
-        
-    input_data = pd.DataFrame([home_features.dict()])
+
+    payload = home_features.model_dump()
+
+    # Fast path: only run scaled KNN imputation when a feature is missing
+    if any(payload.get(col) is None for col in HOME_FEATURE_COLUMNS):
+        imputed = request.app.state.imputer.impute(payload)
+        payload.update(imputed)
+
+    input_data = pd.DataFrame([payload])
 
     # Load demographic data
     demographics = pd.read_csv("data/zipcode_demographics.csv", dtype={"zipcode": str})

@@ -18,6 +18,7 @@ mle-project-challenge-2026
 │   │   ├── zipcode_demographics.csv # Demographic data for predictions
 │   │   └── future_unseen_examples.csv # Examples for testing the API
 │   └── utils
+│       ├── imputation.py      # Scaled KNN imputer for partial payloads
 │       └── loader.py          # Utility functions for loading the model
 ├── requirements.txt            # Project dependencies
 ├── Dockerfile                  # Docker instructions for deployment
@@ -103,6 +104,29 @@ docker logs housing-api
 ## Usage
 
 To get predictions from the model, send a POST request to the `/predict` endpoint with the required features in JSON format. The API will return the predicted home price along with any additional metadata.
+
+### Missing Data Handling (Partial Payloads)
+
+The `/predict` endpoint accepts partial payloads where any of the 7 numeric home features (`bedrooms`, `bathrooms`, `sqft_living`, `sqft_lot`, `floors`, `sqft_above`, `sqft_basement`) may be omitted or set to `null`. Only `zipcode` is required (missing or `null` `zipcode` returns HTTP `422`).
+
+Example partial request:
+```json
+{
+  "bedrooms": 3,
+  "bathrooms": null,
+  "sqft_living": 2000,
+  "floors": 2,
+  "sqft_above": 1500,
+  "sqft_basement": 500,
+  "zipcode": "98125"
+}
+```
+
+How imputation works (`src/utils/imputation.py`):
+- **Startup precomputation:** During FastAPI startup (`lifespan` in `src/main.py`), `HomeFeatureImputer` fits a `RobustScaler` and `KNNImputer(n_neighbors=5, weights="distance")` once on the 7 numeric features from `src/data/kc_house_data.csv` (the trained `model.pkl` is not retrained).
+- **Why `RobustScaler`:** Scaling by median and IQR prevents high-variance features like `sqft_lot` from dominating Euclidean distances over small-scale features like `bedrooms`, `bathrooms`, and `floors`.
+- **Fast path for complete payloads:** When all 7 numeric features are provided, imputation is skipped entirely.
+- **Imputing missing fields:** Partial rows are scaled, imputed from the 5 nearest neighbors weighted by inverse distance, and inverse-transformed back to original units. Provided non-missing values are preserved verbatim to avoid floating-point round-trip drift, then joined with `zipcode_demographics.csv` and passed to `model.predict()`.
 
 ## Testing
 
